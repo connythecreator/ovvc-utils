@@ -663,7 +663,7 @@ pub struct DaemonStatusDto {
 /// What this daemon build actually compiled and selected at runtime.
 ///
 /// The point of this report is honesty before a call: a default build uses the
-/// silent null backend, so a frontend or `doctor` can say that rather than
+/// silent null backend, so a frontend can say that rather than
 /// discovering it from per-call audio counters, and video can say it is a
 /// descriptor only instead of being reported healthy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

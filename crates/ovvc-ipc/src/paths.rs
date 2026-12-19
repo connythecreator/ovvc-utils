@@ -39,7 +39,7 @@ pub fn default_data_dir() -> Option<PathBuf> {
 /// Where the daemon writes its diagnostic log.
 ///
 /// The log lives beside the identity and store so a bug report can name one
-/// per-user path, and so `doctor` can find it without attaching to the daemon.
+/// per-user path, and so a frontend can find it without attaching to the daemon.
 pub fn daemon_log_path(data_dir: &Path) -> PathBuf {
     data_dir.join(DAEMON_LOG_FILE)
 }
