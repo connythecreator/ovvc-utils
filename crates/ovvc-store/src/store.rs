@@ -4288,7 +4288,14 @@ impl Store {
     ///
     /// `more` is true when the scan bound (or the caller's limit) ended the
     /// walk with older rows still present.
-    fn search_inner(&self, guild_id: GuildId, query: &str, limit: usize) -> Result<SearchPage> {
+    fn search_inner(
+        &self,
+        guild_id: GuildId,
+        query: &str,
+        limit: usize,
+        scan_events: usize,
+    ) -> Result<SearchPage> {
+        let scan_events = scan_events.max(1);
         let query = query.trim();
         if query.is_empty() || limit == 0 {
             return Ok(SearchPage {
@@ -4325,7 +4332,7 @@ impl Store {
             let location = EventLocation::from_bytes(value_guard.value())?;
             drop(value_guard);
             drop(key_guard);
-            if scanned >= SEARCH_SCAN_EVENTS {
+            if scanned >= scan_events {
                 more = true;
                 break;
             }
@@ -4363,6 +4370,23 @@ impl Store {
             }
         }
         Ok(SearchPage { hits, more })
+    }
+
+    /// `Storage::search_page` with an explicit scan budget.
+    ///
+    /// `scan_events` bounds how many index rows the newest-first walk inspects.
+    /// The trait method uses [`SEARCH_SCAN_EVENTS`]; this exists for a caller
+    /// with a stricter latency budget, and it lets the bound be tested on a
+    /// small guild instead of one with twenty thousand events.
+    pub fn search_page_with_scan(
+        &self,
+        guild_id: GuildId,
+        query: &str,
+        limit: usize,
+        scan_events: usize,
+    ) -> CoreResult<SearchPage> {
+        self.flush_import_batch()?;
+        core_result(self.search_inner(guild_id, query, limit, scan_events))
     }
 
     /// Every index announcement, grouped the way `list_guilds` orders guilds.
@@ -7395,7 +7419,7 @@ impl Storage for Store {
 
     fn search_page(&self, guild_id: GuildId, query: &str, limit: usize) -> CoreResult<SearchPage> {
         self.flush_import_batch()?;
-        core_result(self.search_inner(guild_id, query, limit))
+        core_result(self.search_inner(guild_id, query, limit, SEARCH_SCAN_EVENTS))
     }
 
     fn events_after(
