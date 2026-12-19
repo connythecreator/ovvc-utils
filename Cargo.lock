@@ -2925,7 +2925,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "ovvc-client-api"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "anyhow",
  "libp2p-identity",
@@ -2940,7 +2940,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-config"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "directories",
  "ovvc-core",
@@ -2953,7 +2953,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-control"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "blake3",
  "ovvc-core",
@@ -2966,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-core"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -2983,7 +2983,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-crypto"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -2997,7 +2997,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-erasure"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "blake3",
  "reed-solomon-erasure",
@@ -3006,7 +3006,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-ipc"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "directories",
  "libc",
@@ -3024,7 +3024,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-media"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "ovvc-core",
  "postcard",
@@ -3035,7 +3035,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-nat"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "portmapper",
  "rand 0.8.8",
@@ -3046,7 +3046,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-net"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "anyhow",
  "flate2",
@@ -3066,7 +3066,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-remote"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "anyhow",
  "ovvc-client-api",
@@ -3080,7 +3080,7 @@ dependencies = [
 
 [[package]]
 name = "ovvc-store"
-version = "0.1.0"
+version = "0.5.0-alpha.1"
 dependencies = [
  "ovvc-core",
  "postcard",
