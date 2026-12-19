@@ -3345,9 +3345,7 @@ fn claim_single_use_invite(
         return Ok(());
     };
     match state.claimed_invites.get(&invite_id) {
-        Some(claimed) if *claimed != author => {
-            Err(format!("invite already redeemed by {claimed}"))
-        }
+        Some(claimed) if *claimed != author => Err(format!("invite already redeemed by {claimed}")),
         Some(_) => Ok(()),
         None => {
             state.claimed_invites.insert(invite_id, author);
@@ -6442,12 +6440,7 @@ mod admission_tests {
         .unwrap();
         let proof = AdmissionProof::new(invite.clone());
         store
-            .append_member_joined_v2(
-                guild_id,
-                "first",
-                AdmissionProof::new(invite),
-                &first,
-            )
+            .append_member_joined_v2(guild_id, "first", AdmissionProof::new(invite), &first)
             .unwrap()
             .expect("first join");
 
