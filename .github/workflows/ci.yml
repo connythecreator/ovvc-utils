@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  linux:
+    name: Linux, check, clippy and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out ovvc-utils
+        uses: actions/checkout@v4
+        with:
+          path: ovvc-utils
+          persist-credentials: false
+
+      - name: Check out ovvc for the version pins
+        uses: actions/checkout@v4
+        with:
+          repository: connythecreator/open-voice-video-chat
+          path: ovvc
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ovvc-utils
+
+      - name: Format debt
+        continue-on-error: true
+        working-directory: ovvc-utils
+        run: cargo fmt --all -- --check
+
+      - name: Check
+        working-directory: ovvc-utils
+        run: cargo check --workspace --all-targets --locked
+
+      - name: Clippy debt
+        continue-on-error: true
+        working-directory: ovvc-utils
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        working-directory: ovvc-utils
+        run: cargo test --workspace --locked -- --test-threads=1
+
+      - name: Version pins
+        working-directory: ovvc-utils
+        run: |
+          ../ovvc/scripts/check-version-pins.sh \
+            --doc ../ovvc/docs/VERSIONS.md \
+            --root ovvc-utils=. --only ovvc-utils
+
+  msrv:
+    name: Minimum supported Rust version
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out ovvc-utils
+        uses: actions/checkout@v4
+        with:
+          path: ovvc-utils
+          persist-credentials: false
+
+      - name: Install Rust 1.95
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ovvc-utils
+
+      - name: Check on the minimum version
+        working-directory: ovvc-utils
+        run: cargo check --workspace --locked
+
+  windows:
+    name: Windows MSVC
+    runs-on: windows-latest
+    steps:
+      - name: Check out ovvc-utils
+        uses: actions/checkout@v4
+        with:
+          path: ovvc-utils
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ovvc-utils
+
+      - name: Check
+        working-directory: ovvc-utils
+        run: cargo check --workspace --all-targets --locked
