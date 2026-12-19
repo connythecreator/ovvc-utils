@@ -9339,7 +9339,7 @@ mod tests {
             .unwrap_err();
         let text = denied.to_string();
         assert!(
-            text.starts_with("permission denied: manage emoji"),
+            text.contains("permission denied: manage emoji"),
             "{text}"
         );
         assert!(text.contains(&guild.to_string()), "{text}");

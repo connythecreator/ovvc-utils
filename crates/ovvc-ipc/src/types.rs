@@ -1592,8 +1592,8 @@ mod tests {
 
     #[test]
     fn the_current_wire_shape_is_fenced_from_every_older_major() {
-        assert_eq!(IPC_PROTOCOL, "11.7");
-        assert_eq!(IPC_VERSION, 34);
+        assert_eq!(IPC_PROTOCOL, "11.8");
+        assert_eq!(IPC_VERSION, 35);
         assert_eq!(protocol_major(IPC_PROTOCOL), Some(11));
         // A 10.x daemon's `VoiceAudioStats` has no hybrid media-key fields, so
         // both the audio event and the welcome are unsafe to decode from an
