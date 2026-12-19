@@ -25,15 +25,15 @@ use ovvc_control::{PresenceStatus, SessionId, VoiceMemberState, VoiceSnapshot};
 use ovvc_core::{
     Attachment, AttachmentId, AuthorId, CategoryMeta, ChannelId, ChannelKind, ChannelMeta,
     ChannelView, CoreError, CustomEmoji, DirectConversation, EmojiWrite, EventId, EventPage,
-    GuildId, GuildMeta, Invite, MemberInfo, MemberProfile, ModerationAction, ModerationState,
-    QuietHours, RoleWrite, SignedEvent, SyncCursor, ThreadView,
+    FriendEntry, GuildId, GuildMeta, Invite, MemberInfo, MemberProfile, ModerationAction,
+    ModerationState, QuietHours, RoleWrite, SignedEvent, SocialSettings, SyncCursor, ThreadView,
 };
 use ovvc_ipc::{
-    CAP_AUDIO_DEVICES, CAP_CAPABILITIES, CAP_CHANNEL_EVENTS_AFTER, CAP_EMOJI, CAP_EVENTS_AFTER,
-    CAP_LOW_BANDWIDTH, CAP_MODERATION, CAP_PERMISSIONS, CAP_READ_CURSOR, CAP_ROLE_WRITE,
-    DaemonCapabilities, DaemonClient, DaemonEvent, DaemonStatusDto, Endpoint, ErrorKind,
-    IPC_PROTOCOL, NotificationReason, NotificationSettings, Op, PolicyView, Reply, VoiceAudioStats,
-    endpoint_ready, protocol_major,
+    CAP_AUDIO_DEVICES, CAP_CAPABILITIES, CAP_CHANNEL_EVENTS_AFTER, CAP_COMMUNE_DELETE, CAP_EMOJI,
+    CAP_EVENTS_AFTER, CAP_LOW_BANDWIDTH, CAP_MODERATION, CAP_PERMISSIONS, CAP_READ_CURSOR,
+    CAP_ROLE_WRITE, DaemonCapabilities, DaemonClient, DaemonEvent, DaemonStatusDto, Endpoint,
+    ErrorKind, IPC_PROTOCOL, NotificationReason, NotificationSettings, Op, PolicyView, Reply,
+    VoiceAudioStats, endpoint_ready, protocol_major,
 };
 #[cfg(unix)]
 use ovvc_ipc::{default_socket_path, read_daemon_info};
@@ -284,6 +284,39 @@ impl Frontend for RemoteClient {
 
     fn open_direct_message(&self, context: GuildId, peer: AuthorId) -> ClientResult<GuildMeta> {
         RemoteClient::open_direct_message(self, context, peer)
+    }
+
+    fn list_friends(&self) -> ClientResult<Vec<FriendEntry>> {
+        RemoteClient::list_friends(self)
+    }
+
+    fn social_settings(&self) -> ClientResult<SocialSettings> {
+        RemoteClient::social_settings(self)
+    }
+
+    fn set_social_settings(&self, settings: SocialSettings) -> ClientResult<SocialSettings> {
+        RemoteClient::set_social_settings(self, settings)
+    }
+
+    fn send_friend_request(&self, guild_id: GuildId, peer: AuthorId) -> ClientResult<SignedEvent> {
+        RemoteClient::send_friend_request(self, guild_id, peer)
+    }
+
+    fn respond_friend_request(
+        &self,
+        guild_id: GuildId,
+        peer: AuthorId,
+        accepted: bool,
+    ) -> ClientResult<SignedEvent> {
+        RemoteClient::respond_friend_request(self, guild_id, peer, accepted)
+    }
+
+    fn block_peer(&self, peer: AuthorId) -> ClientResult<Vec<FriendEntry>> {
+        RemoteClient::block_peer(self, peer)
+    }
+
+    fn unblock_peer(&self, peer: AuthorId) -> ClientResult<Vec<FriendEntry>> {
+        RemoteClient::unblock_peer(self, peer)
     }
 
     fn history(
@@ -1200,6 +1233,16 @@ impl RemoteClient {
         self.expect_unit(Op::LeaveGuild { guild_id })
     }
 
+    /// Leave if needed, then delete this device's copy of a commune.
+    pub fn delete_guild(&self, guild_id: GuildId) -> ClientResult<()> {
+        if !self.supports(CAP_COMMUNE_DELETE) {
+            return Err(ClientError::Network(anyhow!(
+                "this daemon does not advertise the commune-delete capability"
+            )));
+        }
+        self.expect_unit(Op::DeleteGuild { guild_id })
+    }
+
     /// Freeze the current roster as the admitted set for an existing guild.
     ///
     /// `Some` is the signed marker the daemon wrote; `None` means the roster
@@ -1262,6 +1305,68 @@ impl RemoteClient {
     pub fn open_direct_message(&self, context: GuildId, peer: AuthorId) -> ClientResult<GuildMeta> {
         match self.call(Op::OpenDirectMessage { context, peer })? {
             Reply::GuildCreated(guild) => Ok(guild),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn list_friends(&self) -> ClientResult<Vec<FriendEntry>> {
+        match self.call(Op::ListFriends)? {
+            Reply::Friends(friends) => Ok(friends),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn social_settings(&self) -> ClientResult<SocialSettings> {
+        match self.call(Op::GetSocialSettings)? {
+            Reply::SocialSettings(settings) => Ok(settings),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn set_social_settings(&self, settings: SocialSettings) -> ClientResult<SocialSettings> {
+        match self.call(Op::SetSocialSettings { settings })? {
+            Reply::SocialSettings(settings) => Ok(settings),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn send_friend_request(
+        &self,
+        guild_id: GuildId,
+        peer: AuthorId,
+    ) -> ClientResult<SignedEvent> {
+        match self.call(Op::SendFriendRequest { guild_id, peer })? {
+            Reply::Event(event) => Ok(event),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn respond_friend_request(
+        &self,
+        guild_id: GuildId,
+        peer: AuthorId,
+        accepted: bool,
+    ) -> ClientResult<SignedEvent> {
+        match self.call(Op::RespondFriendRequest {
+            guild_id,
+            peer,
+            accepted,
+        })? {
+            Reply::Event(event) => Ok(event),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn block_peer(&self, peer: AuthorId) -> ClientResult<Vec<FriendEntry>> {
+        match self.call(Op::BlockPeer { peer })? {
+            Reply::Friends(friends) => Ok(friends),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn unblock_peer(&self, peer: AuthorId) -> ClientResult<Vec<FriendEntry>> {
+        match self.call(Op::UnblockPeer { peer })? {
+            Reply::Friends(friends) => Ok(friends),
             other => Err(unexpected(other)),
         }
     }
@@ -1881,8 +1986,13 @@ fn spawn_daemon(
     config: Option<&Path>,
     profile: Option<&str>,
 ) -> ClientResult<()> {
-    let binary = daemon_binary()?;
+    let (binary, via_front_door) = daemon_binary()?;
     let mut command = std::process::Command::new(&binary);
+    // The multi-call `ovvc` binary needs its component word; a dedicated
+    // daemon binary must not receive one.
+    if via_front_door {
+        command.arg("daemon");
+    }
     command
         .arg("--data-dir")
         .arg(data_dir)
@@ -1915,9 +2025,11 @@ fn spawn_daemon(
     Ok(())
 }
 
-fn daemon_binary() -> ClientResult<PathBuf> {
+/// The daemon process to start, and whether it is the multi-call `ovvc`
+/// binary, which needs `daemon` as its first word.
+fn daemon_binary() -> ClientResult<(PathBuf, bool)> {
     if let Some(path) = std::env::var_os("OVVC_DAEMON") {
-        return Ok(PathBuf::from(path));
+        return Ok((PathBuf::from(path), false));
     }
     if let Some(sibling) = std::env::current_exe()
         .ok()
@@ -1927,14 +2039,29 @@ fn daemon_binary() -> ClientResult<PathBuf> {
         })
         .filter(|path| path.is_file())
     {
-        return Ok(sibling);
+        return Ok((sibling, false));
     }
     if let Some(found) = find_on_path("ovvc-daemon") {
-        return Ok(found);
+        return Ok((found, false));
+    }
+    // A one-file install: this executable is the front door, so run it again
+    // with the daemon word instead of looking for a file that does not exist.
+    if let Ok(exe) = std::env::current_exe()
+        && is_front_door(&exe)
+    {
+        return Ok((exe, true));
     }
     Err(ClientError::Network(anyhow!(
-        "could not find ovvc-daemon next to this executable or on PATH; set OVVC_DAEMON to its path"
+        "could not find ovvc-daemon next to this executable or on PATH, and this is not the \
+         multi-call ovvc binary; set OVVC_DAEMON to its path"
     )))
+}
+
+/// Whether this executable is the multi-call `ovvc` front door.
+fn is_front_door(exe: &Path) -> bool {
+    exe.file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| stem.eq_ignore_ascii_case("ovvc"))
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
