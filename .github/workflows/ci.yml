@@ -53,8 +53,7 @@ jobs:
         working-directory: ovvc-utils
         run: cargo check --workspace --all-targets --locked
 
-      - name: Clippy debt
-        continue-on-error: true
+      - name: Clippy
         working-directory: ovvc-utils
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
