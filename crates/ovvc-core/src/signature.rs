@@ -12,10 +12,10 @@
 //! carries the author's ML-DSA-65 verifying key as a `ml-dsa-65-verifying-key`
 //! part, because the `AuthorId` is only the Ed25519 key: a peer cannot derive
 //! the post-quantum key from it. `SignedEvent::verify` checks that part and
-//! binds it into the message both signature parts cover. See
-//! `docs/superpowers/specs/2026-12-11-pq-signatures.md` for the remaining
-//! limitation: until an identity version commits the ML-DSA-65 key to the
-//! `AuthorId`, the key is bound by the classical signature rather than pinned.
+//! binds it into the message both signature parts cover. See the
+//! maintainer-local design archive for the remaining limitation: until an
+//! identity version commits the ML-DSA-65 key to the `AuthorId`, the key is
+//! bound by the classical signature rather than pinned.
 //!
 //! # Envelope
 //!
@@ -45,8 +45,8 @@
 use ed25519_dalek::{Signature as DalekSignature, Signer as _, SigningKey, VerifyingKey};
 use ml_dsa::{
     EncodedSignature, EncodedVerifyingKey, Keypair as _, MlDsa65, Seed as MlDsaSeed,
-    Signature as MlDsaSignature, SignatureEncoding as _, Signer as _,
-    SigningKey as MlDsaSigningKey, Verifier as _, VerifyingKey as MlDsaVerifyingKey,
+    Signature as MlDsaSignature, SignatureEncoding as _, SigningKey as MlDsaSigningKey,
+    Verifier as _, VerifyingKey as MlDsaVerifyingKey,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
