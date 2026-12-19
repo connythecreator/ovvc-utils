@@ -1,0 +1,66 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/ovvc-core",
+    "crates/ovvc-erasure",
+    "crates/ovvc-crypto",
+    "crates/ovvc-config",
+    "crates/ovvc-store",
+    "crates/ovvc-nat",
+    "crates/ovvc-media",
+    "crates/ovvc-control",
+    "crates/ovvc-ipc",
+    "crates/ovvc-client-api",
+    "crates/ovvc-remote",
+    "crates/ovvc-net",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.95"
+readme = "README.md"
+keywords = ["chat", "p2p", "libp2p", "voice", "serverless"]
+categories = ["network-programming", "cryptography", "multimedia::audio"]
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+base64 = "0.22"
+blake3 = { version = "1", features = ["pure"] }
+chacha20poly1305 = "0.10"
+directories = "6"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+flate2 = "1"
+hex = "0.4"
+libc = "0.2"
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
+postcard = { version = "1", features = ["alloc"] }
+rand = "0.8"
+redb = "4.4"
+reed-solomon-erasure = "6.0.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tempfile = "3"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting", "macros"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util", "signal", "process", "fs"] }
+toml = "1"
+windows-sys = "0.61"
+x-wing = { version = "=0.1.1", features = ["getrandom", "zeroize"] }
+zeroize = "1"
+
+[patch.crates-io]
+libp2p-noise = { path = "vendor/libp2p-noise" }
+str0m-rust-crypto = { path = "vendor/str0m-rust-crypto" }
+
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.blake3]
+opt-level = 3
