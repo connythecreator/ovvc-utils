@@ -230,19 +230,21 @@ fn wrong_index_refused() {
 }
 
 #[test]
-fn the_batch_binds_the_manifest_not_the_shard_bytes() {
+fn wrong_batch_refused() {
     let bytes: Vec<u8> = (0..1000).map(|i| (i % 251) as u8).collect();
-    let (manifest, shards) = encode_ok(&bytes, 4, 7);
-    let (other_manifest, other_shards) =
-        encode(&bytes, 4, 7, GUILD, BATCH + 1).expect("second batch");
+    let (manifest, _) = encode_ok(&bytes, 4, 7);
+    let (_, other_batch) = encode(&bytes, 4, 7, GUILD, BATCH + 1).expect("second batch");
 
-    // The coded bytes depend only on the content and the k/n parameters. The
-    // batch id is bound into every hash, so the manifests differ while the
-    // bytes are interchangeable. A consumer that trusts a manifest still
-    // rejects a set whose hashes were built for another batch.
-    assert_ne!(manifest, other_manifest);
-    assert_eq!(shards, other_shards);
-    assert!(reconstruct(&other_manifest, &slots(&shards)).is_ok());
+    // Same content, different batch id: every shard is masked with the
+    // batch, so none of them belongs to the first manifest.
+    assert_eq!(
+        reconstruct(&manifest, &slots(&other_batch)).unwrap_err(),
+        ReconstructError::CorruptShard {
+            index: 0,
+            have: 0,
+            need: 4,
+        }
+    );
 }
 
 #[test]
@@ -297,10 +299,7 @@ fn determinism() {
 
     let other = encode(&bytes, 4, 7, GUILD, BATCH + 1).expect("encode");
     assert_ne!(first.0, other.0, "batch must change the manifest");
-    assert_eq!(
-        first.1, other.1,
-        "batch does not change the coded bytes"
-    );
+    assert_ne!(first.1, other.1, "batch must change the coded bytes");
 }
 
 #[test]
