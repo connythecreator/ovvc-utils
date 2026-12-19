@@ -43,9 +43,7 @@ fn a_legacy_join_not_in_the_founder_marker_is_refused() {
     store
         .create_guild_with_id(id, "test", "owner", &owner)
         .unwrap();
-    store
-        .append_member_joined(id, "server", &server)
-        .unwrap();
+    store.append_member_joined(id, "server", &server).unwrap();
     drop(store);
 
     let genuine_root = dir.path().join("genuine");

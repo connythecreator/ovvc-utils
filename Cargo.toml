@@ -54,7 +54,6 @@ zeroize = "1"
 
 [patch.crates-io]
 libp2p-noise = { path = "vendor/libp2p-noise" }
-str0m-rust-crypto = { path = "vendor/str0m-rust-crypto" }
 
 [profile.dev.package.ed25519-dalek]
 opt-level = 3

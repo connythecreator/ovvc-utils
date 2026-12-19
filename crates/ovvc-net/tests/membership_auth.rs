@@ -186,7 +186,9 @@ fn alice_guild_legacy() -> (Identity, GuildId, ChannelId, ovvc_core::SharedStora
     let alice = Identity::from_seed([72u8; 32]);
     let dir = tempdir().unwrap();
     let mut store = Store::open(dir.path()).unwrap();
-    let created = store.create_guild("network membership legacy", &alice).unwrap();
+    let created = store
+        .create_guild("network membership legacy", &alice)
+        .unwrap();
     store
         .post_message(
             created.guild.id,
@@ -752,8 +754,7 @@ async fn a_kicked_member_without_a_proof_is_refused_at_hello() {
     match leaked {
         Ok(Some(event)) => panic!(
             "the kicked member received {:?} from {}",
-            event.body.kind,
-            event.body.author
+            event.body.kind, event.body.author
         ),
         Ok(None) => {}
         Err(_) => {}
