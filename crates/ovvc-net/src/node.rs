@@ -1866,6 +1866,11 @@ struct NodeState {
     /// connection refused a joiner's first `Sync` when it arrived over the
     /// other connection, so `guild join` waited out its whole timeout.
     admitted_peers: HashSet<PeerId>,
+    /// Single-use invites this node has already claimed, by invite id.
+    ///
+    /// The store is authoritative, but the first join may not have reached
+    /// this node's log yet, so the node remembers the claim for its lifetime.
+    claimed_invites: HashMap<[u8; 16], AuthorId>,
     /// The proof this node presents in its outbound Hello, set only for the
     /// join that created its store. A member reconnecting sends none and is
     /// admitted from the roster.
@@ -3295,7 +3300,56 @@ fn verify_hello_admission(
             proof.invite.body.founder, guild.founder
         ));
     }
+    if proof.single_use() {
+        let Some(invite_id) = proof.invite_id() else {
+            return Err("admission proof rejected: single-use invite has no id".to_string());
+        };
+        let record = {
+            let store = store
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            store
+                .admission_for_invite(guild_id, invite_id)
+                .map_err(|error| format!("admission proof rejected: {error}"))?
+        };
+        if let Some(record) = record
+            && record.author != author
+        {
+            return Err(format!(
+                "admission proof rejected: invite already redeemed by {}",
+                record.author
+            ));
+        }
+    }
     Ok(author)
+}
+
+/// Remember a single-use invite's first author for this node's lifetime.
+///
+/// The store check in `verify_hello_admission` covers joins already in the
+/// log. This catches a second Hello that arrives before the first join has
+/// been imported locally.
+fn claim_single_use_invite(
+    state: &mut NodeState,
+    proof: &AdmissionProof,
+    author: AuthorId,
+) -> std::result::Result<(), String> {
+    if !proof.single_use() {
+        return Ok(());
+    }
+    let Some(invite_id) = proof.invite_id() else {
+        return Ok(());
+    };
+    match state.claimed_invites.get(&invite_id) {
+        Some(claimed) if *claimed != author => {
+            Err(format!("invite already redeemed by {claimed}"))
+        }
+        Some(_) => Ok(()),
+        None => {
+            state.claimed_invites.insert(invite_id, author);
+            Ok(())
+        }
+    }
 }
 
 /// Refuse a request from a peer that has not been admitted to this guild.
@@ -3660,7 +3714,12 @@ fn handle_request(
             }
             if let Some(proof) = &admission {
                 match verify_hello_admission(store, guild_id, *peer, proof) {
-                    Ok(_author) => {
+                    Ok(author) => {
+                        if let Err(message) = claim_single_use_invite(state, proof, author) {
+                            let message = format!("admission proof rejected: {message}");
+                            trace_net!("[{}] hello from {peer} refused: {message}", state.tag);
+                            return (WireResponse::Error { message }, false);
+                        }
                         state.admitted_peers.insert(*peer);
                     }
                     Err(message) => {
@@ -3671,6 +3730,12 @@ fn handle_request(
                         return (WireResponse::Error { message }, false);
                     }
                 }
+            } else if let Some(message) = membership_gate(store, guild_id, state, peer) {
+                // A member reconnecting sends no proof and is admitted from
+                // the roster. A kicked or former member is no longer on it,
+                // so the Hello must not put the peer back in `peer_guilds`.
+                trace_net!("[{}] hello from {peer} refused: {message}", state.tag);
+                return (WireResponse::Error { message }, false);
             }
             trace_net!(
                 "[{}] hello from {peer} accepted for guild {guild_id}",
@@ -6266,7 +6331,7 @@ mod address_tests {
 #[cfg(test)]
 mod admission_tests {
     use super::*;
-    use ovvc_core::Invite;
+    use ovvc_core::{Invite, Storage};
 
     #[test]
     fn a_hello_proof_admits_a_peer_on_every_connection() {
@@ -6291,6 +6356,69 @@ mod admission_tests {
         // The last connection closing clears the peer's admission.
         state.admitted_peers.remove(&peer);
         assert!(!peer_is_admitted(&state, &peer, false));
+    }
+
+    #[test]
+    fn a_single_use_invite_is_claimed_once_per_node() {
+        let founder = Identity::from_seed([51; 32]);
+        let guild_id = GuildId([52; 32]);
+        let invite = Invite::new_with_admission(
+            guild_id,
+            "single".to_string(),
+            &founder,
+            founder.author_id(),
+            Vec::new(),
+            None,
+            true,
+            None,
+        )
+        .unwrap();
+        let proof = AdmissionProof::new(invite);
+        let first = AuthorId([1; 32]);
+        let second = AuthorId([2; 32]);
+        let mut state = NodeState::default();
+
+        assert!(claim_single_use_invite(&mut state, &proof, first).is_ok());
+        assert!(claim_single_use_invite(&mut state, &proof, first).is_ok());
+        let error = claim_single_use_invite(&mut state, &proof, second).unwrap_err();
+        assert!(error.contains("already redeemed"), "{error}");
+    }
+
+    #[test]
+    fn a_redeemed_single_use_invite_is_refused_at_hello() {
+        let founder = Identity::from_seed([61; 32]);
+        let first = Identity::from_seed([62; 32]);
+        let second = Identity::from_seed([63; 32]);
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ovvc_store::Store::open(dir.path()).unwrap();
+        let created = store.create_guild("single", &founder).unwrap();
+        let guild_id = created.guild.id;
+        let invite = Invite::new_with_admission(
+            guild_id,
+            "single".to_string(),
+            &founder,
+            founder.author_id(),
+            Vec::new(),
+            None,
+            true,
+            None,
+        )
+        .unwrap();
+        let proof = AdmissionProof::new(invite.clone());
+        store
+            .append_member_joined_v2(
+                guild_id,
+                "first",
+                AdmissionProof::new(invite),
+                &first,
+            )
+            .unwrap()
+            .expect("first join");
+
+        let shared = ovvc_core::shared_storage(store);
+        let peer = crate::peer_id_for_author(second.author_id()).expect("peer id");
+        let error = verify_hello_admission(&shared, guild_id, peer, &proof).unwrap_err();
+        assert!(error.contains("already redeemed"), "{error}");
     }
 
     #[test]
