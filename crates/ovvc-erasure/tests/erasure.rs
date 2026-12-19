@@ -235,7 +235,7 @@ fn wrong_batch_refused() {
     let (manifest, _) = encode_ok(&bytes, 4, 7);
     let (_, other_batch) = encode(&bytes, 4, 7, GUILD, BATCH + 1).expect("second batch");
 
-    // Same content, different batch id: every shard hash is bound to the
+    // Same content, different batch id: every shard is masked with the
     // batch, so none of them belongs to the first manifest.
     assert_eq!(
         reconstruct(&manifest, &slots(&other_batch)).unwrap_err(),
@@ -298,8 +298,8 @@ fn determinism() {
     assert_eq!(first.1, second.1, "shards differ between encodes");
 
     let other = encode(&bytes, 4, 7, GUILD, BATCH + 1).expect("encode");
-    assert_ne!(first.0, other.0);
-    assert_ne!(first.1, other.1);
+    assert_ne!(first.0, other.0, "batch must change the manifest");
+    assert_ne!(first.1, other.1, "batch must change the coded bytes");
 }
 
 #[test]
