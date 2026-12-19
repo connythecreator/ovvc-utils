@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use ovvc_core::policy::TRUST_TIER;
 use ovvc_core::{AuthorId, ChannelId, GuildId, HubMode, MediaPolicy};
 use ovvc_media::{
     MediaError, MediaLimits, VoiceAction, VoiceChange, VoiceMemberState, VoicePlane, VoiceSnapshot,
@@ -7,7 +8,7 @@ use ovvc_media::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::election::{Election, ElectionConfig, ElectionView};
+use crate::election::{Election, ElectionConfig, ElectionView, Priority};
 use crate::error::{ControlError, Result};
 use crate::frame::{ControlFrame, ControlKind, PresenceStatus, Role, RosterMember, SessionId};
 use crate::replay::{RateLimiter, ReplayGuard};
@@ -84,6 +85,18 @@ pub struct ControlSession {
     voice_epochs: HashMap<ChannelId, u32>,
     replay: ReplayGuard,
     rate: RateLimiter,
+}
+
+/// Cap the self-asserted trust tier at the highest tier this build assigns.
+///
+/// `Priority::trust_tier` is the one ranking field that is meant to encode
+/// trust rather than measured capacity. Tiers are not assigned yet, so a peer
+/// that advertises 255 is claiming an authority the product does not grant.
+/// Clamping keeps the field honest for the day tiers exist; the capacity
+/// fields remain self-asserted and a liar still has to serve the call.
+fn known_trust(mut priority: Priority) -> Priority {
+    priority.trust_tier = priority.trust_tier.min(TRUST_TIER);
+    priority
 }
 
 impl ControlSession {
@@ -388,15 +401,15 @@ impl ControlSession {
                 });
             }
             ControlKind::Claim { priority } => {
-                let change = self.election.claim(frame.from, *priority, now_ms);
+                let priority = known_trust(*priority);
+                let change = self.election.claim(frame.from, priority, now_ms);
                 if change.is_change() {
                     effects.push(SessionEffect::ElectionChanged(self.election.view(now_ms)));
                 }
             }
             ControlKind::Heartbeat { role, priority } => {
-                let change = self
-                    .election
-                    .heartbeat(frame.from, *role, *priority, now_ms);
+                let priority = known_trust(*priority);
+                let change = self.election.heartbeat(frame.from, *role, priority, now_ms);
                 if change.is_change() {
                     effects.push(SessionEffect::ElectionChanged(self.election.view(now_ms)));
                 }
@@ -1646,6 +1659,83 @@ mod tests {
             ),
             Err(ControlError::WrongSession)
         ));
+    }
+
+    #[test]
+    fn a_claim_cannot_advertise_an_unassigned_trust_tier() {
+        let channel = voice_channel();
+        let identities = voice_members(2);
+        let (mut session, guild, session_id) = voice_session(&identities, channel);
+        let now = 1_000;
+        let (alice, bob) = (&identities[0], &identities[1]);
+
+        for (index, identity) in identities.iter().enumerate() {
+            session
+                .apply(
+                    &sign_voice(
+                        identity,
+                        guild,
+                        session_id,
+                        voice_join(channel),
+                        index as u64 + 1,
+                        now,
+                    ),
+                    now,
+                )
+                .unwrap();
+        }
+
+        // Alice is the better-capacity candidate among the two honest claims.
+        session
+            .apply(
+                &sign_voice(
+                    alice,
+                    guild,
+                    session_id,
+                    ControlKind::Claim {
+                        priority: Priority {
+                            upload_kbps: 8_000,
+                            ..Priority::local()
+                        },
+                    },
+                    10,
+                    now,
+                ),
+                now,
+            )
+            .unwrap();
+        assert_eq!(
+            session.election.view(now).master.unwrap().author,
+            alice.author_id()
+        );
+
+        // Bob claims an authority tier the product does not assign and a lower
+        // real capacity. Without the clamp the tier would win; with it Alice
+        // keeps the role.
+        session
+            .apply(
+                &sign_voice(
+                    bob,
+                    guild,
+                    session_id,
+                    ControlKind::Claim {
+                        priority: Priority {
+                            trust_tier: 255,
+                            upload_kbps: 1_000,
+                            ..Priority::local()
+                        },
+                    },
+                    11,
+                    now,
+                ),
+                now,
+            )
+            .unwrap();
+        assert_eq!(
+            session.election.view(now).master.unwrap().author,
+            alice.author_id(),
+            "a self-asserted trust tier must not outrank measured capacity"
+        );
     }
 
     #[test]
