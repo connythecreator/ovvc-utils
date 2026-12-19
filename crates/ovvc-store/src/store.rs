@@ -2534,6 +2534,33 @@ impl Store {
                             )
                             .into());
                         }
+                        if enforce_roles {
+                            // The marker is the founder's snapshot of the
+                            // admitted set. At its position the roster must
+                            // equal that snapshot, or a legacy join inserted
+                            // below the marker would survive admission even
+                            // though the founder never listed it.
+                            let adoption = roster_adoption_from(body, event.id()?, payload)?
+                                .expect("the marker was just checked for a payload");
+                            let mut roster: Vec<_> = self
+                                .list_members_inner(body.guild_id)?
+                                .into_iter()
+                                .map(|member| member.author)
+                                .collect();
+                            roster.sort();
+                            roster.dedup();
+                            let mut admitted = adoption.members.clone();
+                            admitted.sort();
+                            admitted.dedup();
+                            if roster != admitted {
+                                return Err(CoreError::InvalidInput(format!(
+                                    "roster adoption marker lists {} member(s) but the roster has {}",
+                                    admitted.len(),
+                                    roster.len()
+                                ))
+                                .into());
+                            }
+                        }
                         return Ok(());
                     }
                 }
