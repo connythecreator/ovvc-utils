@@ -3361,6 +3361,11 @@ fn claim_single_use_invite(
 /// when it did not. A guild with no roster marker is legacy: it is allowed
 /// through after printing the one-time diagnostic, because refusing would lock
 /// out an upgraded guild before the founder adopts a roster.
+/// Whether the author a control frame names is the author of this connection.
+fn control_author_matches(peer: PeerId, from: AuthorId) -> bool {
+    author_for_peer(peer) == Some(from)
+}
+
 fn membership_gate(
     store: &SharedStorage,
     guild_id: GuildId,
@@ -3907,6 +3912,18 @@ fn handle_request(
         WireRequest::Control { frame } => {
             if frame.guild_id != guild_id {
                 return (WireResponse::GuildMismatch, false);
+            }
+            // The signature proves who wrote the frame, but not who delivered
+            // it. A captured fresh frame replayed over another peer's
+            // connection would pass the signature and the replay check, so a
+            // frame is accepted only from the connection that owns its author.
+            if !control_author_matches(*peer, frame.from) {
+                return (
+                    WireResponse::Error {
+                        message: "control frame author does not match the connection".to_string(),
+                    },
+                    false,
+                );
             }
             if let Some(message) = membership_gate(store, guild_id, state, peer) {
                 return (WireResponse::Error { message }, false);
@@ -4987,21 +5004,19 @@ fn replace_known_addrs(
     announced: impl IntoIterator<Item = Multiaddr>,
     proving: Option<Multiaddr>,
 ) {
-    let allow_local = state.allow_local_addresses;
-    // The proving address is the remote address of a connection that actually
-    // completed, not a value taken from a Hello, mDNS or DHT record. A peer
-    // cannot choose it the way it chooses an announced multiaddr, so it is
-    // trusted for the class check like a configured dial: only a structurally
-    // dialable address is kept, without the own-host refusal. It is still
-    // stripped of `/p2p/<peer>`, deduped and kept outside the announced cap.
     let proving = proving
         .map(|address| without_peer(&address))
         .filter(|address| !address.is_empty() && is_dialable_addr(address));
     let mut seen = HashSet::new();
+    // Reachability policy is applied when a dial is attempted, not here. A
+    // peer on this host announces addresses this node will refuse to dial, but
+    // they are still where that peer listens: dropping them would keep the
+    // pre-restart list and make a reconnect dial a dead port. Storing them
+    // replaces the old list; `dial_peer_addrs` still refuses the own-host class.
     let mut fresh: Vec<Multiaddr> = announced
         .into_iter()
         .map(|address| without_peer(&address))
-        .filter(|address| !address.is_empty() && address_allowed(address, allow_local))
+        .filter(|address| !address.is_empty() && is_dialable_addr(address))
         .filter(|address| proving.as_ref() != Some(address))
         .filter(|address| seen.insert(address.clone()))
         .collect();
@@ -7264,5 +7279,23 @@ mod low_bandwidth_tests {
             payload,
         };
         assert!(unwrap_response(outer).is_err());
+    }
+}
+
+#[cfg(test)]
+mod control_author_binding_tests {
+    use super::*;
+    use ovvc_core::Identity;
+
+    /// A frame signed by one member cannot be delivered over another peer's
+    /// connection and attributed to the signer.
+    #[test]
+    fn a_control_frame_must_name_the_connections_author() {
+        let alice = Identity::generate();
+        let mallory = Identity::generate();
+        let alice_peer = peer_id_for_author(alice.author_id()).expect("alice peer id");
+
+        assert!(control_author_matches(alice_peer, alice.author_id()));
+        assert!(!control_author_matches(alice_peer, mallory.author_id()));
     }
 }

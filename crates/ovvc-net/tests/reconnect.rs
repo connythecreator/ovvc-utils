@@ -54,7 +54,6 @@ async fn wait_disconnected(node: &NodeHandle, peer: PeerId, who: &str) {
 /// Hello. The remembered address list must follow it, or every later
 /// reconnect dials a port nothing listens on while the real one is discarded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "pre-existing: after a restart Bob keeps the pre-restart port beside the new one; address replacement needs a networking fix; see docs/KNOWN-ISSUES.md"]
 async fn hello_after_restart_replaces_the_old_addresses() {
     let alice = Identity::from_seed([31u8; 32]);
     let bob = Identity::from_seed([32u8; 32]);
