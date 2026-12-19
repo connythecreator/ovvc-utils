@@ -17,7 +17,8 @@ use libp2p::{Multiaddr, StreamProtocol, SwarmBuilder, noise, tcp, yamux};
 use ovvc_control::{ControlFrame, ControlKind, SessionId};
 use ovvc_core::{
     AdmissionProof, AttachmentId, AuthorId, CallId, ChannelId, EVENT_VERSION, EventBody, EventKind,
-    GuildId, Identity, Invite, SignedEvent, Storage, SyncCursor, now_unix, shared_storage,
+    GuildId, Identity, Invite, ModerationAction, SignedEvent, Storage, SyncCursor, now_unix,
+    shared_storage,
 };
 use ovvc_media::{MediaKind, MediaPacket};
 use ovvc_net::node::{NodeConfig, NodeEvent, start, start_with_expected_founder_and_admission};
@@ -591,4 +592,126 @@ async fn old_protocol_peer_is_refused_with_the_version_message() {
     assert!(message.contains("/ovvc/4"), "{message}");
     drop(node);
     std::mem::forget(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_kicked_member_without_a_proof_is_refused_at_hello() {
+    allow_loopback();
+    let (alice, guild_id, channel_id, alice_store) = alice_guild();
+    let bob = larger_than(&alice, 0xB0);
+    let bob_dir = tempdir().unwrap();
+    let bob_store = shared_storage(Store::open(bob_dir.path()).unwrap());
+    import_all(&alice_store, &bob_store, guild_id);
+
+    let proof = invite_for(&alice, guild_id, Some(bob.author_id()), None);
+    let join = {
+        let mut store = bob_store.lock().unwrap();
+        store
+            .append_member_joined_v2(
+                guild_id,
+                &bob.author_id().short(),
+                AdmissionProof::new(proof),
+                &bob,
+            )
+            .unwrap()
+            .expect("new member event")
+    };
+    alice_store
+        .lock()
+        .unwrap()
+        .import_event(join)
+        .expect("founder imports bob's join");
+
+    let (mut alice_rx, alice_node) = {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let node = start(config(&alice, guild_id, alice_store.clone()), tx)
+            .await
+            .unwrap();
+        (rx, node)
+    };
+    let listen = listening(&mut alice_rx).await;
+    let dial = listen.with_p2p(alice_node.peer_id).unwrap();
+
+    let (bob_tx, mut bob_rx) = mpsc::unbounded_channel();
+    let mut bob_config = config(&bob, guild_id, bob_store.clone());
+    bob_config.listen = Vec::new();
+    bob_config.dial = vec![dial.clone()];
+    let bob_node = start(bob_config, bob_tx).await.unwrap();
+    timeout(WAIT, async {
+        loop {
+            match bob_rx.recv().await {
+                Some(NodeEvent::Synced(peer)) if peer == alice_node.peer_id => break,
+                Some(_) => {}
+                None => panic!("bob node stopped"),
+            }
+        }
+    })
+    .await
+    .expect("bob did not sync");
+
+    // The founder kicks bob; the event reaches bob's store and removes him.
+    let kick = alice_store
+        .lock()
+        .unwrap()
+        .append_moderation(
+            guild_id,
+            ModerationAction::Kick {
+                target: bob.author_id(),
+                reason: "spam".to_string(),
+            },
+            &alice,
+        )
+        .unwrap();
+    alice_node.broadcast(kick);
+    timeout(WAIT, async {
+        loop {
+            let kicked = !bob_store
+                .lock()
+                .unwrap()
+                .list_members(guild_id)
+                .unwrap()
+                .iter()
+                .any(|member| member.author == bob.author_id());
+            if kicked {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("bob did not apply the kick");
+
+    bob_node.shutdown();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // A reconnect presents no proof, so the roster must refuse the Hello.
+    let (bob_tx, mut bob_rx) = mpsc::unbounded_channel();
+    let mut bob_config = config(&bob, guild_id, bob_store.clone());
+    bob_config.listen = Vec::new();
+    bob_config.dial = vec![dial];
+    let _bob_node = start(bob_config, bob_tx).await.unwrap();
+    let error = wait_error(&mut bob_rx, "membership required").await;
+    assert!(error.contains(&bob.author_id().to_string()), "{error}");
+
+    // A new founder message must not reach the refused peer.
+    let message = alice_store
+        .lock()
+        .unwrap()
+        .post_message(guild_id, channel_id, "after the kick", &alice)
+        .unwrap();
+    alice_node.broadcast(message);
+    let leaked = timeout(Duration::from_secs(2), async {
+        loop {
+            match bob_rx.recv().await {
+                Some(NodeEvent::Event(event)) => return Some(event),
+                Some(_) => {}
+                None => return None,
+            }
+        }
+    })
+    .await;
+    assert!(
+        leaked.is_err() || leaked.expect("timeout").is_none(),
+        "the kicked member received the live feed after reconnect"
+    );
 }
