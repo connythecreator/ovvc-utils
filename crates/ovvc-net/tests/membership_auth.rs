@@ -177,6 +177,33 @@ fn alice_guild() -> (Identity, GuildId, ChannelId, ovvc_core::SharedStorage) {
     )
 }
 
+/// The same guild before the founder adopts a roster.
+///
+/// A legacy guild lets the stranger complete Hello and its first Sync, which
+/// is what lets the test exercise the request-path gate after the founder
+/// adopts. The Hello gate itself is covered by the kicked-member test.
+fn alice_guild_legacy() -> (Identity, GuildId, ChannelId, ovvc_core::SharedStorage) {
+    let alice = Identity::from_seed([72u8; 32]);
+    let dir = tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let created = store.create_guild("network membership legacy", &alice).unwrap();
+    store
+        .post_message(
+            created.guild.id,
+            created.general.id,
+            "hello from the founder",
+            &alice,
+        )
+        .unwrap();
+    std::mem::forget(dir);
+    (
+        alice,
+        created.guild.id,
+        created.general.id,
+        shared_storage(store),
+    )
+}
+
 fn import_all(from: &ovvc_core::SharedStorage, to: &ovvc_core::SharedStorage, guild_id: GuildId) {
     let events = {
         let store = from.lock().unwrap();
@@ -194,7 +221,7 @@ fn import_all(from: &ovvc_core::SharedStorage, to: &ovvc_core::SharedStorage, gu
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stranger_is_refused_on_sync_and_deliver() {
     allow_loopback();
-    let (alice, guild_id, _channel_id, alice_store) = alice_guild();
+    let (alice, guild_id, _channel_id, alice_store) = alice_guild_legacy();
 
     let (mut alice_rx, alice_node) = {
         let (tx, rx) = mpsc::unbounded_channel();
@@ -215,13 +242,25 @@ async fn stranger_is_refused_on_sync_and_deliver() {
     stranger_config.dial = vec![dial];
     let stranger_node = start(stranger_config, stranger_tx).await.unwrap();
 
-    // The automatic Sync after Hello is the first refusal.
-    let sync_error = wait_error(&mut stranger_rx, "membership required").await;
-    assert!(
-        sync_error.contains(&stranger.author_id().to_string()),
-        "{sync_error}"
-    );
-    assert!(sync_error.contains(&guild_id.to_string()), "{sync_error}");
+    // The guild is legacy for this connection, so Hello and the automatic
+    // Sync are allowed. Adopt the roster afterwards and every request from
+    // the connected stranger must be refused.
+    timeout(WAIT, async {
+        loop {
+            match stranger_rx.recv().await {
+                Some(NodeEvent::Synced(peer)) if peer == alice_node.peer_id => break,
+                Some(_) => {}
+                None => panic!("stranger stopped before the legacy sync"),
+            }
+        }
+    })
+    .await
+    .expect("legacy sync did not complete");
+    alice_store
+        .lock()
+        .unwrap()
+        .adopt_roster(guild_id, &alice)
+        .expect("founder adopts the roster");
 
     // Deliver of a signed Message is refused at the handler, not only by the
     // store, and the forged event never lands.
@@ -710,8 +749,13 @@ async fn a_kicked_member_without_a_proof_is_refused_at_hello() {
         }
     })
     .await;
-    assert!(
-        leaked.is_err() || leaked.expect("timeout").is_none(),
-        "the kicked member received the live feed after reconnect"
-    );
+    match leaked {
+        Ok(Some(event)) => panic!(
+            "the kicked member received {:?} from {}",
+            event.body.kind,
+            event.body.author
+        ),
+        Ok(None) => {}
+        Err(_) => {}
+    }
 }

@@ -3734,6 +3734,12 @@ fn handle_request(
                 // A member reconnecting sends no proof and is admitted from
                 // the roster. A kicked or former member is no longer on it,
                 // so the Hello must not put the peer back in `peer_guilds`.
+                // Drop any entry the peer earned before the kick: a close
+                // event for the old connection can lag, and a stale entry
+                // would still be a live-feed target.
+                state.peer_guilds.remove(peer);
+                state.proven_connections.remove(peer);
+                state.admitted_peers.remove(peer);
                 trace_net!("[{}] hello from {peer} refused: {message}", state.tag);
                 return (WireResponse::Error { message }, false);
             }
@@ -4284,6 +4290,32 @@ fn handle_response(
                 }
                 let _ = swarm.close_connection(connection_id);
                 schedule_mismatch_retry(state, peer);
+                return;
+            }
+            // The peer answered our Hello, so it serves the guild, but it is
+            // only a delivery target if it is admitted. A kicked member can
+            // still answer our outbound Hello after its own Hello was
+            // refused; treating that response as proof would re-open the live
+            // feed. Legacy guilds keep the old unauthenticated behaviour.
+            let remote_admitted = {
+                let store = store
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let established = store.roster_established(guild_id).unwrap_or(true);
+                let member = author_for_peer(peer).is_some_and(|author| {
+                    store
+                        .list_members(guild_id)
+                        .map(|members| members.iter().any(|member| member.author == author))
+                        .unwrap_or(false)
+                });
+                !established || member || state.admitted_peers.contains(&peer)
+            };
+            if !remote_admitted {
+                trace_net!(
+                    "[{}] hello response from {peer} ignored: peer is not admitted",
+                    state.tag
+                );
+                let _ = swarm.close_connection(connection_id);
                 return;
             }
             state.peer_guilds.insert(peer, peer_guild);
