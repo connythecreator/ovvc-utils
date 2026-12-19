@@ -3419,9 +3419,10 @@ fn search_bound_stops_a_large_no_match_query_and_reports_more() {
             kind,
         ));
     }
-    // More messages than one search scan may inspect.
-    for index in 0..25_000 {
-        let body = if index == 24_999 {
+    // Fewer messages than the default bound, so the explicit budget below is
+    // what stops the walk; the fixture stays small enough to run quickly.
+    for index in 0..50 {
+        let body = if index == 49 {
             "newest token".to_string()
         } else {
             format!("ordinary message {index}")
@@ -3439,11 +3440,19 @@ fn search_bound_stops_a_large_no_match_query_and_reports_more() {
     write_legacy_segment(dir.path(), guild, &events);
 
     let store = Store::open(dir.path()).unwrap();
-    let page = store.search_page(guild, "absenttoken", 10).unwrap();
+    let full = store.search_page(guild, "absenttoken", 10).unwrap();
+    assert!(
+        !full.more,
+        "a guild under the default bound is fully scanned"
+    );
+
+    let page = store
+        .search_page_with_scan(guild, "absenttoken", 10, 10)
+        .unwrap();
     assert!(page.hits.is_empty());
     assert!(
         page.more,
-        "a guild larger than the scan bound must report a partial search"
+        "a scan budget smaller than the guild must report a partial search"
     );
     assert!(store.search(guild, "absenttoken", 10).unwrap().is_empty());
 
