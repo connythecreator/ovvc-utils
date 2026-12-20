@@ -1,5 +1,6 @@
 pub mod attachment;
 pub mod coalesce;
+pub mod data_format;
 pub mod diagnostic;
 pub mod emoji;
 pub mod error;

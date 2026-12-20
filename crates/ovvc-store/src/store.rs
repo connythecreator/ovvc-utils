@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use ovvc_core::attachment::{
     Attachment, AttachmentId, MAX_ATTACHMENT_BYTES, hash_bytes, validate_attachments,
 };
+use ovvc_core::data_format::{self, DATA_FORMAT_VERSION};
 use ovvc_core::emoji::{
     CustomEmoji, EMOJI_NAME_TAKEN, EMOJI_NOT_FOUND, EmojiWrite, validate_emoji_name,
 };
@@ -545,6 +546,11 @@ enum RoleLookup {
 pub struct Store {
     shards: ShardRouter,
     root: PathBuf,
+    /// The data layout this store reads and writes.
+    data_version: u32,
+    /// The layout that was upgraded on this open, if any. The frontends show
+    /// this in the startup window; the store itself only records it.
+    migrated_from: Option<u32>,
     /// Open append logs, one per guild. Behind a `RefCell` so the read path can
     /// settle a pending import batch (which needs `&mut AppendLog`) without
     /// making every read take `&mut self`.
@@ -588,11 +594,32 @@ impl Store {
 
     fn open_inner(root: &Path) -> Result<Self> {
         create_dir_private(root)?;
+        let prior = data_format::read(root)?;
+        if let Some(version) = prior
+            && version > DATA_FORMAT_VERSION
+        {
+            return Err(CoreError::InvalidInput(format!(
+                "data directory {} was written by a newer ovvc (layout {version}; this build reads {DATA_FORMAT_VERSION})",
+                root.display()
+            ))
+            .into());
+        }
+        let migrating = data_format::needs_migration(root)?;
+        let migrated_from = if migrating {
+            Some(prior.unwrap_or(0))
+        } else {
+            None
+        };
         let shards = ShardRouter::open(root)?;
+        if prior != Some(DATA_FORMAT_VERSION) {
+            data_format::write(root, DATA_FORMAT_VERSION)?;
+        }
 
         let mut store = Self {
             shards,
             root: root.to_path_buf(),
+            data_version: DATA_FORMAT_VERSION,
+            migrated_from,
             logs: RefCell::new(HashMap::new()),
             pending_import: RefCell::new(None),
             #[cfg(test)]
@@ -616,6 +643,16 @@ impl Store {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The data layout this store reads and writes.
+    pub const fn data_version(&self) -> u32 {
+        self.data_version
+    }
+
+    /// The layout that was upgraded when this store was opened, if any.
+    pub const fn migrated_from(&self) -> Option<u32> {
+        self.migrated_from
     }
 
     /// The index shard for `guild_id`, opened on first use.
