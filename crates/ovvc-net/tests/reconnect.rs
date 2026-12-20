@@ -195,11 +195,7 @@ async fn hello_after_restart_replaces_the_old_addresses() {
     let replaced = timeout(Duration::from_secs(10), async {
         loop {
             let known = bob_node.known_addrs(alice_peer);
-            let second_port = tcp_port(&second_addr);
-            let first_port = tcp_port(&first_addr);
-            if known.iter().any(|addr| tcp_port(addr) == second_port)
-                && !known.iter().any(|addr| tcp_port(addr) == first_port)
-            {
+            if known.contains(&second_addr) && !known.contains(&first_addr) {
                 return known;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
