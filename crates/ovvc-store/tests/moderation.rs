@@ -369,7 +369,10 @@ fn a_timeout_refuses_content_before_until_and_allows_it_after() {
         .post_message(lab.guild, lab.general, "readable", &lab.bob)
         .unwrap();
 
-    let deadline = now_unix() + 1;
+    // `now_unix` truncates to whole seconds, so `+1` can already be in the
+    // past by the time the next call runs. Five seconds leaves the "during"
+    // assertions a wide margin while still expiring promptly.
+    let deadline = now_unix() + 5;
     lab.store
         .append_moderation(
             lab.guild,
@@ -433,8 +436,8 @@ fn a_timeout_refuses_content_before_until_and_allows_it_after() {
     assert!(state.ban.is_none());
 
     // Past the deadline, the same author is allowed again. The store compares
-    // the event's own timestamp, so a one-second deadline is enough.
-    std::thread::sleep(Duration::from_millis(1100));
+    // the event's own timestamp.
+    std::thread::sleep(Duration::from_millis(5_100));
     lab.store
         .post_message(lab.guild, lab.general, "after", &lab.dave)
         .expect("the timeout has expired");
