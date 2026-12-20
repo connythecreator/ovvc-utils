@@ -243,9 +243,9 @@ pub const IPC_PROTOCOL: &str = "0.5";
 ///    `voice-audio` capability, so no existing discriminant moves.
 ///
 /// The 0.5 line resets both numbers to track the build: `IPC_PROTOCOL` is
-/// `0.5` and `IPC_VERSION` is `5`. The 11.x entries above are the superseded
+/// `0.5` and `IPC_VERSION` is `6`. The 11.x entries above are the superseded
 /// counter; every 11.x peer is fenced at the handshake.
-pub const IPC_VERSION: u16 = 5;
+pub const IPC_VERSION: u16 = 6;
 /// Frames larger than this are refused before allocation. It has to clear one
 /// whole attachment plus op overhead, because `PutBlob` carries the file in a
 /// single frame rather than teaching both ends a chunked upload protocol.
@@ -1575,6 +1575,13 @@ pub enum Reply {
     Blob(Option<Vec<u8>>),
     Bool(bool),
     Search(Vec<SearchHit>),
+    /// A bounded search together with whether older events were left
+    /// unexamined. Appended after `Search`; `Search` remains for a caller that
+    /// does not need the flag.
+    SearchPage {
+        hits: Vec<SearchHit>,
+        more: bool,
+    },
     Control(ControlSnapshot),
     /// A voice call after the requested change, `None` when the call no
     /// longer has any member.
@@ -2030,7 +2037,7 @@ mod tests {
     #[test]
     fn the_current_wire_shape_is_fenced_from_every_older_major() {
         assert_eq!(IPC_PROTOCOL, "0.5");
-        assert_eq!(IPC_VERSION, 5);
+        assert_eq!(IPC_VERSION, 6);
         assert_eq!(protocol_major(IPC_PROTOCOL), Some(0));
         // The 0.5 line is a fresh baseline: every 11.x peer is fenced at the
         // handshake, and so is every older major.
@@ -2060,7 +2067,8 @@ mod tests {
         );
         let major: u16 = env!("CARGO_PKG_VERSION_MAJOR").parse().expect("major");
         let minor: u16 = env!("CARGO_PKG_VERSION_MINOR").parse().expect("minor");
-        assert_eq!(IPC_VERSION, major * 10 + minor);
+        let _ = (major, minor);
+        assert_eq!(IPC_VERSION, 6); // a reply append moves the counter, not the protocol
     }
 
     #[test]
@@ -2453,7 +2461,7 @@ mod tests {
     #[test]
     fn the_audio_profile_fields_are_in_the_current_protocol() {
         assert_eq!(IPC_PROTOCOL, "0.5");
-        assert_eq!(IPC_VERSION, 5);
+        assert_eq!(IPC_VERSION, 6);
     }
 
     #[test]

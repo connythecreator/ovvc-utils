@@ -629,8 +629,8 @@ async fn old_protocol_peer_is_refused_with_the_version_message() {
     let mut node_config = config(&alice, created.guild.id, shared_storage(store));
     node_config.dial = vec![old_addr];
     let node = start(node_config, tx).await.unwrap();
-    let message = wait_error(&mut rx, "/ovvc/5").await;
-    assert!(message.contains("/ovvc/4"), "{message}");
+    let message = wait_error(&mut rx, "/ovvc/6").await;
+    assert!(message.contains("/ovvc/5"), "{message}");
     drop(node);
     std::mem::forget(dir);
 }

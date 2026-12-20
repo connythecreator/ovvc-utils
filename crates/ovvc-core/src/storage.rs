@@ -505,6 +505,22 @@ pub trait Storage: Send {
     /// therefore always reports `false`; a bounded backend overrides this
     /// method.
     fn search_page(&self, guild_id: GuildId, query: &str, limit: usize) -> Result<SearchPage> {
+        self.search_page_with_scan(guild_id, query, limit, usize::MAX)
+    }
+
+    /// [`Self::search_page`] with an explicit scan budget.
+    ///
+    /// `scan_events` bounds how many index rows the newest-first walk may
+    /// inspect. A backend without a scan bound ignores it. The default is
+    /// `usize::MAX`, which means the whole guild.
+    fn search_page_with_scan(
+        &self,
+        guild_id: GuildId,
+        query: &str,
+        limit: usize,
+        scan_events: usize,
+    ) -> Result<SearchPage> {
+        let _ = scan_events;
         let query = query.trim();
         if query.is_empty() || limit == 0 {
             return Ok(SearchPage {

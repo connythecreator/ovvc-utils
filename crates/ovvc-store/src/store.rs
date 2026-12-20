@@ -7422,6 +7422,17 @@ impl Storage for Store {
         core_result(self.search_inner(guild_id, query, limit, SEARCH_SCAN_EVENTS))
     }
 
+    fn search_page_with_scan(
+        &self,
+        guild_id: GuildId,
+        query: &str,
+        limit: usize,
+        scan_events: usize,
+    ) -> CoreResult<SearchPage> {
+        self.flush_import_batch()?;
+        core_result(self.search_inner(guild_id, query, limit, scan_events))
+    }
+
     fn events_after(
         &self,
         guild_id: GuildId,

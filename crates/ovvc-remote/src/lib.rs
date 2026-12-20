@@ -960,12 +960,23 @@ impl RemoteClient {
         query: &str,
         limit: usize,
     ) -> ClientResult<Vec<ovvc_ipc::SearchHit>> {
+        Ok(self.search_page(guild_id, query, limit)?.0)
+    }
+
+    /// Search and report whether older events were left unexamined.
+    pub fn search_page(
+        &self,
+        guild_id: GuildId,
+        query: &str,
+        limit: usize,
+    ) -> ClientResult<(Vec<ovvc_ipc::SearchHit>, bool)> {
         match self.call(Op::Search {
             guild_id,
             query: query.to_string(),
             limit,
         })? {
-            Reply::Search(hits) => Ok(hits),
+            Reply::SearchPage { hits, more } => Ok((hits, more)),
+            Reply::Search(hits) => Ok((hits, false)),
             other => Err(unexpected(other)),
         }
     }

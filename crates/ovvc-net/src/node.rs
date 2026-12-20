@@ -62,12 +62,14 @@ macro_rules! trace_net {
 /// carries the cursor the responder examined, and `VIEW_CHANNEL` gates the
 /// channel-scoped `Sync`/`Deliver`/`Blob` paths. Version 5 adds
 /// `WireResponse::Compressed`, an optional DEFLATE wrapper a low-bandwidth peer
-/// may put around a response frame. The request and response shapes changed,
-/// so the protocol name changes and an older peer fails negotiation instead of
-/// reading a frame it cannot answer or decode.
-const PROTOCOL: &str = "/ovvc/5";
+/// may put around a response frame. Version 6 adds
+/// `WireRequest::ControlRelay`, which carries a signed control frame forwarded
+/// by a member that is not its author. The request and response shapes
+/// changed, so the protocol name changes and an older peer fails negotiation
+/// instead of reading a frame it cannot answer or decode.
+const PROTOCOL: &str = "/ovvc/6";
 /// The previous major, named in the refusal users see.
-const PROTOCOL_LEGACY: &str = "/ovvc/4";
+const PROTOCOL_LEGACY: &str = "/ovvc/5";
 const SYNC_BATCH: u32 = 500;
 /// Keep one sync response comfortably below the request-response codec's
 /// response limit (10 MiB) and small enough that a slow page does not stall
@@ -269,6 +271,18 @@ enum WireRequest {
         channel_id: ChannelId,
         packet: MediaPacket,
     },
+    /// A signed control frame delivered by a guild peer that is not its
+    /// author.
+    ///
+    /// The direct `Control` request is accepted only from the author's own
+    /// connection. A peer that is not directly connected to the author (NAT,
+    /// relay-only path) still needs presence, typing and call signalling, so
+    /// a member may forward the unchanged signed frame here. The signature
+    /// authenticates the author, the relay must be an admitted member, and the
+    /// replay guard drops a duplicate delivered by two paths.
+    ControlRelay {
+        frame: ControlFrame,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -308,7 +322,7 @@ enum WireResponse {
     /// This is a transport wrapper, not a signed body: the payload is the
     /// postcard encoding of another `WireResponse` (never another `Compressed`),
     /// and the receiver decodes and decompresses it before handling it. Only a
-    /// `/ovvc/5` peer that enabled the low-bandwidth profile sends one.
+    /// `/ovvc/6` peer that enabled the low-bandwidth profile sends one.
     Compressed {
         algorithm: u8,
         original_len: u32,
@@ -2559,8 +2573,17 @@ fn forward_control(
         ControlRoute::Targeted(peer) => send_control_to(swarm, peer, frame.clone()),
         ControlRoute::Broadcast(targets) => {
             for peer in targets {
-                let request = WireRequest::Control {
-                    frame: frame.clone(),
+                // A frame received from another peer is forwarded as a relay;
+                // our own frame is sent directly, so the recipient can keep
+                // the author-connection binding for the direct path.
+                let request = if source.is_some() {
+                    WireRequest::ControlRelay {
+                        frame: frame.clone(),
+                    }
+                } else {
+                    WireRequest::Control {
+                        frame: frame.clone(),
+                    }
                 };
                 // Control frames are ephemeral: a lost one is replaced by the
                 // next heartbeat, typing tick or roster snapshot, so there is
@@ -3366,6 +3389,39 @@ fn control_author_matches(peer: PeerId, from: AuthorId) -> bool {
     author_for_peer(peer) == Some(from)
 }
 
+/// The checks shared by a direct and a relayed control frame.
+///
+/// The caller decides whether the delivering connection must own the author;
+/// everything after that is the same: the relay must be admitted, the frame's
+/// signature and freshness must hold, its nonce must be new, and any
+/// channel-scoped kind must pass the role gate.
+fn verify_control(
+    store: &SharedStorage,
+    guild_id: GuildId,
+    state: &mut NodeState,
+    peer: &PeerId,
+    frame: &ControlFrame,
+) -> Option<String> {
+    if let Some(message) = membership_gate(store, guild_id, state, peer) {
+        return Some(message);
+    }
+    let now = now_ms();
+    if let Err(error) = frame.verify().and_then(|()| frame.check_freshness(now)) {
+        return Some(format!("invalid control frame: {error}"));
+    }
+    if let Err(error) = state.control_replay.check_and_record(frame, now) {
+        return Some(format!("control frame rejected: {error}"));
+    }
+    // The role half runs after membership (§5.3) and after the frame's
+    // signature, so the author named below is authenticated.
+    if let Some((channel_id, required, class)) = control_permission(&frame.kind)
+        && let Some(message) = role_gate(store, guild_id, frame.from, channel_id, required, class)
+    {
+        return Some(message);
+    }
+    None
+}
+
 fn membership_gate(
     store: &SharedStorage,
     guild_id: GuildId,
@@ -3916,7 +3972,9 @@ fn handle_request(
             // The signature proves who wrote the frame, but not who delivered
             // it. A captured fresh frame replayed over another peer's
             // connection would pass the signature and the replay check, so a
-            // frame is accepted only from the connection that owns its author.
+            // direct frame is accepted only from the connection that owns its
+            // author. A relayed frame is a separate request and must name a
+            // member as the relay.
             if !control_author_matches(*peer, frame.from) {
                 return (
                     WireResponse::Error {
@@ -3925,32 +3983,18 @@ fn handle_request(
                     false,
                 );
             }
-            if let Some(message) = membership_gate(store, guild_id, state, peer) {
+            if let Some(message) = verify_control(store, guild_id, state, peer, &frame) {
                 return (WireResponse::Error { message }, false);
             }
-            let now = now_ms();
-            if let Err(error) = frame.verify().and_then(|()| frame.check_freshness(now)) {
-                return (
-                    WireResponse::Error {
-                        message: format!("invalid control frame: {error}"),
-                    },
-                    false,
-                );
+            forward_control(swarm, state, guild_id, &frame, Some(*peer));
+            let _ = event_tx.send(NodeEvent::Control(frame));
+            (WireResponse::Ack, false)
+        }
+        WireRequest::ControlRelay { frame } => {
+            if frame.guild_id != guild_id {
+                return (WireResponse::GuildMismatch, false);
             }
-            if let Err(error) = state.control_replay.check_and_record(&frame, now) {
-                return (
-                    WireResponse::Error {
-                        message: format!("control frame rejected: {error}"),
-                    },
-                    false,
-                );
-            }
-            // The role half runs after membership (§5.3) and after the frame's
-            // signature, so the author named below is authenticated.
-            if let Some((channel_id, required, class)) = control_permission(&frame.kind)
-                && let Some(message) =
-                    role_gate(store, guild_id, frame.from, channel_id, required, class)
-            {
+            if let Some(message) = verify_control(store, guild_id, state, peer, &frame) {
                 return (WireResponse::Error { message }, false);
             }
             forward_control(swarm, state, guild_id, &frame, Some(*peer));
@@ -4191,7 +4235,7 @@ fn handle_request(
 /// Wrap a response in a compressed transport frame when the profile is on and
 /// the payload is worth compressing.
 ///
-/// The wrapper is additive and only used by `/ovvc/5` peers, so a default
+/// The wrapper is additive and only used by `/ovvc/6` peers, so a default
 /// node returns the response untouched.
 fn wrap_response(response: WireResponse, profile: Option<LowBandwidthTransport>) -> WireResponse {
     if !profile.is_some_and(|profile| profile.compress) {
@@ -7202,9 +7246,9 @@ mod low_bandwidth_tests {
     }
 
     #[test]
-    fn the_guild_protocol_is_five_and_names_four_as_legacy() {
-        assert_eq!(PROTOCOL, "/ovvc/5");
-        assert_eq!(PROTOCOL_LEGACY, "/ovvc/4");
+    fn the_guild_protocol_is_six_and_names_five_as_legacy() {
+        assert_eq!(PROTOCOL, "/ovvc/6");
+        assert_eq!(PROTOCOL_LEGACY, "/ovvc/5");
     }
 
     #[test]
