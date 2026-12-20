@@ -840,7 +840,13 @@ pub async fn start_with_expected_founder_and_admission(
         match peer_of(address) {
             Some(peer) => initial.entry(peer).or_default().push(address.clone()),
             None => {
-                if let Err(error) = swarm.dial(address.clone()) {
+                let opts = DialOpts::unknown_peer_id().address(address.clone());
+                // Windows refuses a wildcard bind on a port a listener already
+                // holds on loopback, so a reused source port fails with
+                // WSAEACCES. A fresh port is the portable choice there.
+                #[cfg(windows)]
+                let opts = opts.allocate_new_port();
+                if let Err(error) = swarm.dial(opts.build()) {
                     let _ = event_tx.send(NodeEvent::Error(format!(
                         "failed to dial {address}: {error}"
                     )));
@@ -5261,12 +5267,14 @@ fn dial_peer_addrs(
             .dialled_at
             .insert((peer, address.clone()), Instant::now());
     }
-    match swarm.dial(
-        DialOpts::peer_id(peer)
-            .addresses(candidates)
-            .condition(PeerCondition::DisconnectedAndNotDialing)
-            .build(),
-    ) {
+    let opts = DialOpts::peer_id(peer)
+        .addresses(candidates)
+        .condition(PeerCondition::DisconnectedAndNotDialing);
+    // See the unknown-peer dial above: Windows cannot bind the wildcard
+    // address on the listener's loopback port, so do not reuse it.
+    #[cfg(windows)]
+    let opts = opts.allocate_new_port();
+    match swarm.dial(opts.build()) {
         Ok(()) => None,
         Err(error) => {
             trace_net!("[{}] dial {peer} failed immediately: {error}", state.tag);
