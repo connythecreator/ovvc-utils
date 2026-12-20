@@ -26,12 +26,6 @@ OVVC/
 `ovvc/Cargo.toml` refers to `../ovvc-utils/crates/<crate>`. A different layout
 will not resolve.
 
-## History
-
-The crates were copied from `open-voice-video-chat` at commit `14c69a8`
-(2026-12-19). The file history up to that commit remains in that repository;
-this repository starts from the split.
-
 ## Licence
 
 GPL-3.0-or-later. See `LICENSE`.
