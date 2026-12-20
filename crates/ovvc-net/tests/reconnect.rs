@@ -24,6 +24,12 @@ async fn next_listening(rx: &mut mpsc::UnboundedReceiver<NodeEvent>, who: &str) 
     .unwrap_or_else(|_| panic!("{who} listener timeout"))
 }
 
+/// The TCP port of an address. A node listening on loopback can announce the
+/// same port on every interface, so the IP is not stable across hosts.
+fn tcp_port(address: &Multiaddr) -> Option<u16> {
+    address.to_string().rsplit('/').next()?.parse().ok()
+}
+
 async fn wait_connected(node: &NodeHandle, peer: PeerId, who: &str) {
     timeout(Duration::from_secs(15), async {
         loop {
