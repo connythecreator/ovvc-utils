@@ -2018,19 +2018,30 @@ fn spawn_daemon(
     if let Some(profile) = profile {
         command.arg("--profile").arg(profile);
     }
+    // The daemon outlives this frontend and writes its own log. Inheriting
+    // stderr would keep the frontend's pipe open after it exits, so a caller
+    // that reads until end-of-file (such as a test harness) would wait
+    // forever. Early startup failures still land in the daemon log.
+    let stderr = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(ovvc_ipc::daemon_log_path(data_dir))
+        .map(std::process::Stdio::from)
+        .unwrap_or_else(|_| std::process::Stdio::null());
     let child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::inherit())
+        .stderr(stderr)
         .spawn()
         .map_err(|error| {
             ClientError::Network(anyhow!("could not start {}: {error}", binary.display()))
         })?;
     if !endpoint_ready(endpoint, Duration::from_secs(5)) {
         return Err(ClientError::Network(anyhow!(
-            "daemon {} (pid {}) did not open {endpoint} within 5 s; check its output",
+            "daemon {} (pid {}) did not open {endpoint} within 5 s; see {}",
             binary.display(),
-            child.id()
+            child.id(),
+            ovvc_ipc::daemon_log_path(data_dir).display()
         )));
     }
     Ok(())
