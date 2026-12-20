@@ -162,6 +162,8 @@ pub struct Overrides {
     pub data_dir: Option<PathBuf>,
     /// Override the control socket path.
     pub socket: Option<PathBuf>,
+    /// Override the transport endpoint (`unix:` or `pipe:` form).
+    pub endpoint: Option<String>,
     /// Override the client theme.
     pub theme: Option<String>,
 }
@@ -337,6 +339,13 @@ pub fn load(paths: &ConfigPaths, overrides: Overrides) -> Result<LoadedConfig> {
             Value::String(path_string(&socket)),
         );
     }
+    if let Some(endpoint) = std::env::var_os("OVVC_ENDPOINT").filter(|value| !value.is_empty()) {
+        set_key(
+            &mut merged,
+            &["endpoint"],
+            Value::String(endpoint.to_string_lossy().into_owned()),
+        );
+    }
 
     // Explicit flags beat everything.
     if let Some(dir) = &overrides.data_dir {
@@ -352,6 +361,9 @@ pub fn load(paths: &ConfigPaths, overrides: Overrides) -> Result<LoadedConfig> {
             &["socket"],
             Value::String(socket.to_string_lossy().into_owned()),
         );
+    }
+    if let Some(endpoint) = &overrides.endpoint {
+        set_key(&mut merged, &["endpoint"], Value::String(endpoint.clone()));
     }
     if let Some(theme) = &overrides.theme {
         set_key(
