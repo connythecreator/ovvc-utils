@@ -88,6 +88,9 @@ pub struct Config {
     pub profile: String,
     pub data_dir: Option<PathBuf>,
     pub socket: Option<PathBuf>,
+    /// Transport endpoint, `unix:/path` or `pipe:\\.\pipe\name`. Overrides
+    /// `socket`; a named pipe is the only form Windows can bind.
+    pub endpoint: Option<String>,
     pub daemon: DaemonConfig,
     pub client: ClientConfig,
     pub audio: AudioConfig,
@@ -107,6 +110,7 @@ impl Default for Config {
             profile: DEFAULT_PROFILE.to_string(),
             data_dir: None,
             socket: None,
+            endpoint: None,
             daemon: DaemonConfig::default(),
             client: ClientConfig::default(),
             audio: AudioConfig::default(),
@@ -138,6 +142,13 @@ impl Config {
         validate_absolute("data_dir", &self.data_dir)?;
         validate_optional_nonempty("socket", &self.socket)?;
         validate_absolute("socket", &self.socket)?;
+        if self
+            .endpoint
+            .as_deref()
+            .is_some_and(|endpoint| endpoint.trim().is_empty())
+        {
+            return Err(ConfigError::Invalid("endpoint: empty".to_string()));
+        }
         self.daemon.validate()?;
         self.client.validate()?;
         self.audio.validate()?;
