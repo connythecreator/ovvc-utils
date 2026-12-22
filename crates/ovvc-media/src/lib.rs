@@ -39,9 +39,10 @@ pub mod video;
 
 pub use bandwidth::{BandwidthProfile, ByteBudget, ProfileSpec};
 pub use call::{
-    CallId, CallTopology, MESH_LIMIT, MediaKeySchedule, VOICE_MEMBER_TIMEOUT_MS, VoiceAction,
-    VoiceAudioStats, VoiceCall, VoiceChange, VoiceMember, VoiceMemberState, VoicePlane,
-    VoiceSnapshot, VoiceUpdate, topology_for, topology_for_with_limit,
+    CallId, CallTopology, MESH_LIMIT, MediaKeySchedule, VOICE_MEMBER_TIMEOUT_MS,
+    VOICE_SPECTRUM_BANDS, VoiceAction, VoiceAudioStats, VoiceCall, VoiceChange, VoiceMember,
+    VoiceMemberState, VoicePlane, VoiceSnapshot, VoiceUpdate, topology_for,
+    topology_for_with_limit,
 };
 pub use codec::{
     MediaLimits, NegotiatedCodec, ProfileSet, SUPPORTED_FRAME_MS, VoiceProfile, common_profiles,

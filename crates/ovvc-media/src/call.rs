@@ -336,10 +336,17 @@ impl MediaKeySchedule {
     }
 }
 
+/// The number of log-spaced bands in [`VoiceAudioStats::bands`].
+///
+/// The audio engine computes this many bands from the local capture frame, and
+/// a frontend draws one bar per band. Keeping the count here lets the engine,
+/// the DTO and every frontend agree without a second constant.
+pub const VOICE_SPECTRUM_BANDS: usize = 12;
+
 /// Counters for the local member's audio engine in one call.
 ///
-/// The daemon samples these from its audio service once a second, so a
-/// frontend can show capture, playback and device health without owning a
+/// The daemon samples these from its audio service several times a second, so
+/// a frontend can show capture, playback and device health without owning a
 /// device itself. The counters describe the engine; the transport fields say
 /// which media path carried the call and, for WebRTC, how healthy it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -400,6 +407,13 @@ pub struct VoiceAudioStats {
     /// Whether every media peer's key confirmation has verified. In a star, a
     /// leaf is confirmed against the hub and the hub against each leaf.
     pub key_confirmed: bool,
+    /// Log-spaced magnitude bands of the local microphone in `0.0..=1.0`,
+    /// lowest frequency first. They are smoothed in the engine with a fast
+    /// attack and a slow release, so a frontend can draw them directly
+    /// without its own animation. All zero on a backend without a capture
+    /// device and in a frame decoded from a peer that does not send them.
+    #[serde(default)]
+    pub bands: [f32; VOICE_SPECTRUM_BANDS],
 }
 
 // The counters are an exact snapshot apart from `rms`, whose partial equality
@@ -901,6 +915,56 @@ mod tests {
             speaking,
             ..VoiceMemberState::default()
         }
+    }
+
+    fn audio_stats() -> VoiceAudioStats {
+        VoiceAudioStats {
+            backend: "pipewire".to_string(),
+            captured: 480,
+            packets: 24,
+            played: 480,
+            concealed: 0,
+            lost: 0,
+            decode_errors: 0,
+            peers: 1,
+            xruns: 0,
+            latency_ms: 20,
+            peak: 300,
+            rms: 0.125,
+            transport: "libp2p".to_string(),
+            rtt_ms: 0,
+            packets_lost: 0,
+            relayed: false,
+            e2ee: true,
+            epoch: 1,
+            e2ee_errors: 0,
+            profile: VoiceProfile::Standard,
+            allowed_profiles: ProfileSet::STANDARD,
+            downlink_profile: None,
+            media_key_schedule: MediaKeySchedule::XWingV2,
+            key_confirmed: true,
+            bands: [0.25; VOICE_SPECTRUM_BANDS],
+        }
+    }
+
+    #[test]
+    fn an_older_audio_sample_without_bands_still_decodes() {
+        let stats = audio_stats();
+        let mut json = serde_json::to_value(&stats).expect("serialize");
+        let object = json.as_object_mut().expect("stats object");
+        assert!(object.contains_key("bands"), "the new field is on the wire");
+        object.remove("bands");
+        let decoded: VoiceAudioStats = serde_json::from_value(json).expect("older frame decodes");
+        assert_eq!(decoded.bands, [0.0; VOICE_SPECTRUM_BANDS]);
+        assert_eq!(decoded.rms, stats.rms);
+    }
+
+    #[test]
+    fn the_audio_sample_roundtrips_with_bands() {
+        let stats = audio_stats();
+        let json = serde_json::to_string(&stats).expect("serialize");
+        let decoded: VoiceAudioStats = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(decoded, stats);
     }
 
     #[test]

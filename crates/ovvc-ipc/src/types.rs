@@ -949,7 +949,7 @@ pub use ovvc_core::{ModerationAction, ModerationState};
 ///
 /// The definition lives in `ovvc-media` so the client event surface can name
 /// it without the frontend SDK depending on the local daemon protocol.
-pub use ovvc_control::{MediaKeySchedule, VoiceAudioStats};
+pub use ovvc_control::{MediaKeySchedule, VOICE_SPECTRUM_BANDS, VoiceAudioStats};
 
 /// Which capture the local video service should run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1740,8 +1740,8 @@ pub enum DaemonEvent {
         change: ovvc_control::VoiceChange,
         snapshot: Option<ovvc_control::VoiceSnapshot>,
     },
-    /// The local audio engine's counters for a call, sampled once a second
-    /// while the service runs.
+    /// The local audio engine's counters for a call, sampled ten times a
+    /// second while the service runs.
     VoiceAudio {
         guild_id: GuildId,
         channel_id: ChannelId,

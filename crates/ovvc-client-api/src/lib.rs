@@ -192,8 +192,8 @@ pub enum ClientEvent {
         change: ovvc_control::VoiceChange,
         snapshot: Option<ovvc_control::VoiceSnapshot>,
     },
-    /// The local audio engine's counters for a call, sampled once a second
-    /// while the daemon's audio service runs.
+    /// The local audio engine's counters for a call, sampled ten times a
+    /// second while the daemon's audio service runs.
     ///
     /// These describe the audio device owned by the daemon, not a peer's
     /// stream, so a frontend can show capture, playback and device health
