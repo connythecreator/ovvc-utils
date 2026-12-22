@@ -33,14 +33,30 @@ const MAX_PROFILE_DEPTH: usize = 32;
 /// empty value is ignored, so an exported-but-blank variable behaves like an
 /// unset one. The theme crate uses this same resolver, which keeps
 /// `config.toml` and `theme.toml` in one directory.
+///
+/// A test binary (anything under `target/*/deps`) gets a per-process
+/// temporary directory unless it set `OVVC_CONFIG_DIR`. Without this, a GUI
+/// test that clicks a theme control writes the developer's real `theme.toml`
+/// and changes the theme of the next `cargo run`.
 pub fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("OVVC_CONFIG_DIR")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            directories::ProjectDirs::from("org", "ovvc", "ovvc")
-                .map(|project| project.config_dir().to_path_buf())
-        })
+    if let Some(dir) = std::env::var_os("OVVC_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    if let Some(dir) = test_config_dir() {
+        return Some(dir);
+    }
+    directories::ProjectDirs::from("org", "ovvc", "ovvc")
+        .map(|project| project.config_dir().to_path_buf())
+}
+
+fn test_config_dir() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let under_test_dir = executable.components().any(|component| {
+        let name = component.as_os_str();
+        name == "deps" || name == "build"
+    });
+    under_test_dir
+        .then(|| std::env::temp_dir().join(format!("ovvc-test-config-{}", std::process::id())))
 }
 
 /// Where the system, user and profile files live.
@@ -1443,6 +1459,17 @@ mod tests {
         let _dropins = EnvVar::set("OVVC_SYSTEM_CONFIG_DIR", "/tmp/ovvc-dropins");
         let paths = ConfigPaths::discover().unwrap();
         assert_eq!(paths.system_dropins, PathBuf::from("/tmp/ovvc-dropins"));
+    }
+
+    #[test]
+    fn a_test_binary_uses_a_temporary_config_dir() {
+        let _lock = env_lock();
+        let _env = clean_env();
+        let dir = config_dir().expect("a temporary config directory");
+        assert!(
+            dir.to_string_lossy().contains("ovvc-test-config-"),
+            "test binary used the real config directory: {dir:?}"
+        );
     }
 
     #[test]
