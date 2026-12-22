@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 
 use ovvc_core::{AuthorId, CallScope, ChannelId, HubPolicy};
-use serde::{Deserialize, Serialize};
+use serde::de::{SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::codec::{MediaLimits, NegotiatedCodec, ProfileSet, VoiceProfile, negotiate_with_limits};
 use crate::error::{MediaError, Result};
@@ -412,8 +413,52 @@ pub struct VoiceAudioStats {
     /// attack and a slow release, so a frontend can draw them directly
     /// without its own animation. All zero on a backend without a capture
     /// device and in a frame decoded from a peer that does not send them.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_bands")]
     pub bands: [f32; VOICE_SPECTRUM_BANDS],
+}
+
+/// Read the spectrum tail, padding a payload that predates it.
+///
+/// Postcard is not self-describing: an older peer's `VoiceAudioStats` simply
+/// ends after `key_confirmed`, so a derived `[f32; N]` would fail with an
+/// unexpected end. This visitor reads whatever bands are present and fills the
+/// rest with zero. The forward direction needs no help because
+/// `postcard::from_bytes` ignores trailing bytes an older decoder does not
+/// know about, so neither side needs a protocol bump for the new field.
+fn deserialize_bands<'de, D>(
+    deserializer: D,
+) -> std::result::Result<[f32; VOICE_SPECTRUM_BANDS], D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct BandsVisitor;
+
+    impl<'de> Visitor<'de> for BandsVisitor {
+        type Value = [f32; VOICE_SPECTRUM_BANDS];
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(formatter, "up to {VOICE_SPECTRUM_BANDS} spectrum bands")
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> std::result::Result<Self::Value, A::Error>
+        where
+            A: SeqAccess<'de>,
+        {
+            let mut bands = [0.0; VOICE_SPECTRUM_BANDS];
+            for band in bands.iter_mut() {
+                match seq.next_element::<f32>() {
+                    Ok(Some(value)) => *band = value,
+                    // A short tail is the older shape. Anything else is a
+                    // malformed tail, and zero bands only lose an indicator,
+                    // while the counters before it have already decoded.
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            Ok(bands)
+        }
+    }
+
+    deserializer.deserialize_tuple(VOICE_SPECTRUM_BANDS, BandsVisitor)
 }
 
 // The counters are an exact snapshot apart from `rms`, whose partial equality
@@ -965,6 +1010,20 @@ mod tests {
         let json = serde_json::to_string(&stats).expect("serialize");
         let decoded: VoiceAudioStats = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(decoded, stats);
+    }
+
+    #[test]
+    fn an_older_postcard_sample_without_bands_still_decodes() {
+        let stats = audio_stats();
+        let bytes = postcard::to_allocvec(&stats).expect("encode");
+        // Postcard writes an f32 as four little-endian bytes, so the payload
+        // before this field is exactly the older peer's sample.
+        let old_len = bytes.len() - VOICE_SPECTRUM_BANDS * 4;
+        let decoded: VoiceAudioStats =
+            postcard::from_bytes(&bytes[..old_len]).expect("the older wire shape decodes");
+        assert_eq!(decoded.bands, [0.0; VOICE_SPECTRUM_BANDS]);
+        assert_eq!(decoded.rms, stats.rms);
+        assert_eq!(decoded.key_confirmed, stats.key_confirmed);
     }
 
     #[test]
